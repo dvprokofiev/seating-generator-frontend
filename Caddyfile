@@ -2,10 +2,15 @@
 # Лицензировано под GNU Affero General Public License v3.0
 # Часть проекта генератора рассадок
 :80 {
-    encode gzip
+    encode zstd gzip
     route {
         handle_path /api/* {
             reverse_proxy backend:5000
+        }
+        handle /config.js {
+            header Content-Type application/javascript
+            header Cache-Control "no-store"
+            respond `window.__APP_CONFIG__ = { analyticsScriptUrl: "{$ANALYTICS_SCRIPT_URL:}", analyticsWebsiteId: "{$ANALYTICS_WEBSITE_ID:}" };`
         }
         handle {
             root * /srv
