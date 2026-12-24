@@ -12,6 +12,10 @@ import App from './App.vue'
 import Generator from './Generator.vue';
 import ClassesList from './ClassesList.vue'
 import ClassEditor from './ClassEditor.vue';
+import { initAnalytics } from './composables/useAnalytics.js';
+
+initAnalytics();
+
 const router = createRouter({
     history: createWebHistory(),
     routes: [

@@ -4,12 +4,13 @@
  * Лицензировано под GNU Affero General Public License v3.0
  * Часть проекта генератора рассадок
  */
-import { ref, computed, onMounted } from "vue";
+import { ref, computed, onMounted, nextTick } from "vue";
 import { useRoute } from "vue-router";
 import useClasses from "./composables/useClasses.js";
+import { usePanZoom } from "./composables/usePanZoom.js";
+import { trackEvent } from "./composables/useAnalytics.js";
+import { exportSeatingToPDF } from "./utils/exportPdf.js";
 import ClassMap from "./ClassMap.vue";
-import jsPDF from "jspdf";
-import autoTable from "jspdf-autotable";
 
 const route = useRoute();
 const { classes, loadClasses, saveClasses } = useClasses();
@@ -18,155 +19,31 @@ const showModal = ref(false);
 const activeSeatingData = ref(null);
 const activeSeatingMeta = ref(null);
 const selectedSeatingDate = ref("");
+const viewportRef = ref(null);
+const canvasContentRef = ref(null);
 
-const scale = ref(0.7);
-const translateX = ref(0);
-const translateY = ref(0);
-const isPanning = ref(false);
-const startX = ref(0);
-const startY = ref(0);
+const {
+  scale,
+  canvasStyle,
+  zoomIn,
+  zoomOut,
+  fitToViewport,
+  onWheel,
+  onPointerDown,
+  onPointerMove,
+  onPointerUp,
+  onPointerCancel,
+} = usePanZoom({
+  initialScale: 0.7,
+  minScale: 0.15,
+  maxScale: 3,
+  zoomStep: 0.15,
+  centered: true,
+});
 
 const cls = computed(() =>
   classes.value.find((x) => String(x.id) === String(route.params.id))
 );
-const exportSeatingToPDF = async (seatingId) => {
-  const seatingData = cls.value.seatings?.find((s) => s.Date === seatingId);
-  if (!seatingData || !seatingData.Seating) return;
-
-  const doc = new jsPDF({
-    orientation: "landscape",
-    unit: "mm",
-    format: "a4",
-  });
-
-  try {
-    const fontUrl = "/fonts/Roboto-Regular.ttf";
-    const response = await fetch(fontUrl);
-    const blob = await response.blob();
-    const fontBase64 = await new Promise((resolve) => {
-      const reader = new FileReader();
-      reader.onloadend = () => resolve(reader.result.split(",")[1]);
-      reader.readAsDataURL(blob);
-    });
-    doc.addFileToVFS("Roboto-Regular.ttf", fontBase64);
-    doc.addFont("Roboto-Regular.ttf", "Roboto", "normal");
-    doc.setFont("Roboto", "normal");
-  } catch (e) {
-    console.error("Шрифт не загружен", e);
-  }
-
-  const { rows, columns, deskType } = cls.value.classConfig;
-  const isDouble = deskType === "double";
-  const pdfColumns = isDouble ? columns * 2 : columns;
-
-  const minColWidth = 30;
-  const indexColWidth = 12;
-
-  const totalTableWidth = indexColWidth + pdfColumns * minColWidth;
-  const pageWidth = doc.internal.pageSize.getWidth();
-  let dynamicMarginLeft = (pageWidth - totalTableWidth) / 2;
-  if (dynamicMarginLeft < 15) dynamicMarginLeft = 15;
-
-  const headers = [[]];
-  headers[0].push({
-    content: "№",
-    styles: { halign: "center", fillColor: [200, 200, 200] },
-  });
-
-  if (isDouble) {
-    for (let i = 1; i <= columns; i++) {
-      headers[0].push({
-        content: `Ряд ${i}`,
-        colSpan: 2,
-        styles: { halign: "center" },
-      });
-    }
-  } else {
-    for (let i = 1; i <= columns; i++) {
-      headers[0].push(`Ряд ${i}`);
-    }
-  }
-
-  const tableBody = [];
-  for (let r = 0; r < rows; r++) {
-    const tableRow = [];
-    tableRow.push({
-      content: `${r + 1}`,
-      styles: { fillColor: [245, 245, 245], fontStyle: "bold" },
-    });
-
-    for (let c = 0; c < pdfColumns; c++) {
-      const seat = seatingData.Seating.find((s) => s.Row == r && s.Column == c);
-      tableRow.push(seat && seat.Student !== "-" ? seat.Student : " ");
-    }
-    tableBody.push(tableRow);
-  }
-
-  autoTable(doc, {
-    head: headers,
-    body: tableBody,
-    startY: 30,
-    theme: "grid",
-    horizontalPageBreak: true,
-    horizontalPageBreakRepeat: 0,
-    margin: { left: dynamicMarginLeft, top: 30 },
-    tableWidth: "wrap",
-    styles: {
-      font: "Roboto",
-      fontSize: 8,
-      cellPadding: 2,
-      valign: "middle",
-      halign: "center",
-      overflow: "visible",
-      minCellWidth: minColWidth,
-    },
-    headStyles: {
-      fillColor: [79, 70, 229],
-      textColor: [255, 255, 255],
-      fontStyle: "normal",
-    },
-    columnStyles: {
-      0: { cellWidth: indexColWidth, minCellWidth: indexColWidth },
-    },
-    didParseCell: function (data) {
-      if (data.column.index > 0) {
-        data.cell.styles.cellWidth = minColWidth;
-      }
-      if (isDouble && data.column.index > 0) {
-        const isLastInGroup = data.column.index % 2 === 0;
-        if (isLastInGroup || data.section === "head") {
-          data.cell.styles.lineWidth = {
-            right: 0.8,
-            top: 0.1,
-            left: 0.1,
-            bottom: 0.1,
-          };
-        }
-      }
-    },
-    didDrawPage: (data) => {
-      const pWidth = doc.internal.pageSize.getWidth();
-
-      doc.setTextColor(0, 0, 0);
-      doc.setFontSize(10);
-      doc.text(`Класс: ${cls.value.name}`, 10, 10);
-
-      if (data.pageNumber === 1) {
-        doc.setFillColor(51, 65, 84);
-        doc.roundedRect((pWidth - 60) / 2, 12, 60, 6, 1, 1, "F");
-        doc.setTextColor(255, 255, 255);
-        doc.setFontSize(8);
-        doc.text("ДОСКА", pWidth / 2, 16, { align: "center" });
-      } else {
-        doc.setTextColor(150, 150, 150);
-        doc.setFontSize(8);
-        doc.text(`Лист ${data.pageNumber}`, pWidth - 20, 10);
-      }
-    },
-  });
-
-  doc.save(`Рассадка_${cls.value.name}.pdf`);
-};
 
 const historyConfig = computed(() => {
   if (!cls.value) return {};
@@ -177,6 +54,28 @@ const historyConfig = computed(() => {
     baseConfig.columns = activeSeatingMeta.value.Columns;
   return baseConfig;
 });
+
+const handleExportPDF = async (seatingId) => {
+  const seatingData = cls.value?.seatings?.find((s) => s.Date === seatingId);
+  if (!seatingData || !seatingData.Seating) return;
+
+  const config = { ...cls.value.classConfig };
+  if (seatingData.Rows) config.rows = seatingData.Rows;
+  if (seatingData.Columns) config.columns = seatingData.Columns;
+
+  const exported = await exportSeatingToPDF(
+    cls.value.name,
+    config,
+    seatingData.Seating
+  );
+  if (exported) {
+    trackEvent("seating_exported_pdf", { source: "history" });
+  }
+};
+
+const handleFitView = () => {
+  fitToViewport(viewportRef.value, canvasContentRef.value, 24, 1);
+};
 
 const formatFullDate = (ts) => {
   if (!ts) return { date: "—", time: "" };
@@ -191,13 +90,14 @@ const formatFullDate = (ts) => {
   };
 };
 
-const openPreview = (seating) => {
+const openPreview = async (seating) => {
   activeSeatingData.value = seating.Seating || [];
   activeSeatingMeta.value = seating;
   const fd = formatFullDate(seating.Date);
   selectedSeatingDate.value = `${fd.date} в ${fd.time}`;
-  resetView();
   showModal.value = true;
+  await nextTick();
+  setTimeout(handleFitView, 80);
 };
 
 const confirmDelete = (date) => {
@@ -213,41 +113,6 @@ const confirmDelete = (date) => {
     }
   }
 };
-
-const canvasStyle = computed(() => ({
-  transform: `translate3d(calc(-50% + ${translateX.value}px), calc(-50% + ${translateY.value}px), 0) scale(${scale.value})`,
-  transformOrigin: "center center",
-  position: "absolute",
-  left: "50%",
-  top: "50%",
-  transition: isPanning.value
-    ? "none"
-    : "transform 0.15s cubic-bezier(0.2, 0, 0.2, 1)",
-  userSelect: "none",
-}));
-
-const zoomIn = () => (scale.value = Math.min(scale.value + 0.15, 3));
-const zoomOut = () => (scale.value = Math.max(scale.value - 0.15, 0.1));
-const resetView = () => {
-  scale.value = 0.7;
-  translateX.value = 0;
-  translateY.value = 0;
-};
-const onWheel = (e) => {
-  const delta = e.deltaY > 0 ? -0.05 : 0.05;
-  scale.value = Math.min(Math.max(scale.value + delta, 0.1), 3);
-};
-const startPan = (e) => {
-  isPanning.value = true;
-  startX.value = e.clientX - translateX.value;
-  startY.value = e.clientY - translateY.value;
-};
-const panning = (e) => {
-  if (!isPanning.value) return;
-  translateX.value = e.clientX - startX.value;
-  translateY.value = e.clientY - startY.value;
-};
-const endPan = () => (isPanning.value = false);
 
 onMounted(loadClasses);
 </script>
@@ -354,7 +219,7 @@ onMounted(loadClasses);
     >
       <template #modal-header>
         <div
-          class="d-flex align-items-center justify-content-between w-100 px-2"
+          class="d-flex flex-wrap align-items-center justify-content-between gap-2 w-100 px-2"
         >
           <div>
             <h5 class="modal-title fw-bold mb-0">
@@ -372,7 +237,7 @@ onMounted(loadClasses);
                 -
               </button>
               <div
-                class="d-flex align-items-center px-3 fw-bold text-primary small border-start border-end"
+                class="d-flex align-items-center px-2 px-sm-3 fw-bold text-primary small border-start border-end"
               >
                 {{ Math.round(scale * 100) }}%
               </div>
@@ -384,7 +249,8 @@ onMounted(loadClasses);
               </button>
               <button
                 class="btn btn-sm btn-light-hover rounded-2 ms-1 text-muted"
-                @click="resetView"
+                title="Подогнать по экрану"
+                @click="handleFitView"
               >
                 <i-bi-arrow-counterclockwise />
               </button>
@@ -394,16 +260,20 @@ onMounted(loadClasses);
       </template>
 
       <div class="d-flex flex-column bg-white">
-        <div class="canvas-viewport">
+        <div
+          ref="viewportRef"
+          class="canvas-viewport"
+        >
           <div
             class="grab-surface"
-            @mousedown.prevent="startPan"
-            @mousemove="panning"
-            @mouseup="endPan"
-            @mouseleave="endPan"
+            @pointerdown="onPointerDown"
+            @pointermove="onPointerMove"
+            @pointerup="onPointerUp"
+            @pointercancel="onPointerCancel"
             @wheel.prevent="onWheel"
           >
             <div
+              ref="canvasContentRef"
               class="canvas-content"
               :style="canvasStyle"
             >
@@ -414,14 +284,15 @@ onMounted(loadClasses);
               />
             </div>
           </div>
-          <div class="canvas-hint">
+          <div class="canvas-hint text-nowrap">
             <i-bi-arrows-move class="me-2" />
-            <span>Левая клавиша мыши для перемещения • Колесо для зума</span>
+            <span class="d-none d-md-inline">Левая клавиша мыши для перемещения • Колесо для зума</span>
+            <span class="d-md-none">Тяните пальцем • Щипок для зума</span>
           </div>
         </div>
 
         <div
-          class="px-4 py-3 bg-white border-top d-flex justify-content-between align-items-center"
+          class="px-3 px-sm-4 py-3 bg-white border-top d-flex flex-wrap gap-2 justify-content-between align-items-center"
         >
           <BButton
             variant="light"
@@ -434,7 +305,7 @@ onMounted(loadClasses);
           <BButton
             variant="primary"
             class="rounded-pill px-4 fw-bold shadow-sm"
-            @click="exportSeatingToPDF(activeSeatingMeta.Date)"
+            @click="handleExportPDF(activeSeatingMeta.Date)"
           >
             <i-bi-file-pdf class="me-2" /> Скачать PDF
           </BButton>
@@ -479,7 +350,7 @@ onMounted(loadClasses);
 
 .canvas-viewport {
   width: 100%;
-  height: 75vh;
+  height: 60dvh;
   position: relative;
   overflow: hidden !important;
   background-image: radial-gradient(#cbd5e1 1px, transparent 1px);
@@ -487,10 +358,17 @@ onMounted(loadClasses);
   background-color: #f8fafc;
 }
 
+@media (min-width: 768px) {
+  .canvas-viewport {
+    height: 75vh;
+  }
+}
+
 .grab-surface {
   width: 100%;
   height: 100%;
   cursor: grab;
+  touch-action: none;
 }
 
 .grab-surface:active {

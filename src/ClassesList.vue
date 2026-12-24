@@ -5,10 +5,13 @@
  * Часть проекта генератора рассадок
  */
 import { ref, watch, onMounted } from "vue";
+import { useRouter } from "vue-router";
 import { BApp } from "bootstrap-vue-next";
 import Papa from "papaparse";
 import useClasses from "./composables/useClasses.js";
+import { trackEvent } from "./composables/useAnalytics.js";
 
+const router = useRouter();
 const {
   classes,
   newClassName,
@@ -18,6 +21,67 @@ const {
   loadClasses,
 } = useClasses();
 const showModal = ref(false);
+
+const handleCreateClass = () => {
+  const trimmed = newClassName.value.trim();
+  if (!trimmed) return;
+  addNewClass(trimmed);
+  newClassName.value = "";
+  showModal.value = false;
+  trackEvent("class_created");
+};
+
+const createDemoClass = () => {
+  const baseId = Date.now();
+  const names = [
+    "Иванов Алексей",
+    "Петрова Мария",
+    "Сидоров Дмитрий",
+    "Козлова Анна",
+    "Смирнов Артём",
+    "Волкова София",
+    "Морозов Максим",
+    "Новикова Полина",
+    "Фёдоров Кирилл",
+    "Лебедева Дарья",
+    "Соколов Егор",
+    "Васильева Алиса",
+  ];
+  const students = names.map((name, index) => ({
+    id: baseId + index + 1,
+    name,
+    preferredRows: index === 0 ? "1, 2" : index === 5 ? "2, 3" : "",
+    preferredColumns: "",
+    medicalPreferredRow: index === 1 ? "1" : "",
+    medicalPreferredColumn: "",
+  }));
+
+  const demoClass = {
+    id: baseId,
+    name: "7 «А» (пример)",
+    classConfig: {
+      rows: 3,
+      columns: 3,
+      deskType: "double",
+    },
+    students,
+    preferences: [["Иванов Алексей", "Смирнов Артём"]],
+    forbidden: [["Сидоров Дмитрий", "Морозов Максим"]],
+    seatings: [],
+    priorities: {
+      medical: 0.8,
+      friends: 0.4,
+      enemies: 0.7,
+      preferences: 0.5,
+      fill: 0.3,
+    },
+  };
+
+  classes.value.push(demoClass);
+  saveClasses();
+  trackEvent("demo_class_created");
+  router.push({ name: "Generator", params: { id: demoClass.id } });
+};
 
 const handleDelete = (cls) => {
   if (
@@ -138,8 +202,8 @@ watch(classes, () => saveClasses(), { deep: true });
 </script>
 <template>
   <BApp>
-    <div class="container py-5">
-      <div class="d-flex justify-content-between align-items-end mb-5">
+    <div class="container py-4 py-md-5">
+      <div class="d-flex flex-column flex-md-row justify-content-between align-items-start align-items-md-end gap-3 mb-4 mb-md-5">
         <div>
           <h1 class="fw-bold display-6 mb-1 text-dark">
             Мои классы
@@ -148,19 +212,26 @@ watch(classes, () => saveClasses(), { deep: true });
             Управление списками и настройками геометрии кабинетов
           </p>
         </div>
-        <div class="d-flex gap-3">
+        <div class="d-flex flex-wrap gap-2 w-100 w-md-auto justify-content-md-end">
           <BButton
             variant="primary"
             size="lg"
             class="shadow-sm px-4 rounded-pill"
             @click="showModal = true"
           >
-            <i-bi-plus-lg me-2 />Создать класс
+            <i-bi-plus-lg class="me-2" />Создать класс
+          </BButton>
+          <BButton
+            v-if="classes.length === 0"
+            variant="outline-success"
+            class="shadow-sm px-4 rounded-pill"
+            @click="createDemoClass"
+          >
+            <i-bi-magic class="me-1" /> Попробовать на примере
           </BButton>
           <BButton
             variant="outline-primary"
             class="shadow-sm px-4 rounded-pill"
-            size="sm"
             @click="$refs.csvInput.click()"
           >
             <i-bi-upload class="me-1" /> Импорт CSV
@@ -177,7 +248,7 @@ watch(classes, () => saveClasses(), { deep: true });
 
       <div
         v-if="classes.length === 0"
-        class="text-center py-5"
+        class="text-center py-5 px-3"
       >
         <div class="mb-3 text-muted opacity-25">
           <i
@@ -189,14 +260,24 @@ watch(classes, () => saveClasses(), { deep: true });
           Список пуст
         </h5>
         <p class="small text-muted mb-4">
-          Создайте первый класс, чтобы начать работу
+          Создайте первый класс или откройте готовый пример, чтобы сразу увидеть результат
         </p>
-        <BButton
-          variant="outline-primary"
-          @click="showModal = true"
-        >
-          Создать
-        </BButton>
+        <div class="d-flex flex-wrap justify-content-center gap-2">
+          <BButton
+            variant="success"
+            class="rounded-pill px-4 fw-bold shadow-sm"
+            @click="createDemoClass"
+          >
+            <i-bi-magic class="me-2" /> Попробовать на примере
+          </BButton>
+          <BButton
+            variant="outline-primary"
+            class="rounded-pill px-4"
+            @click="showModal = true"
+          >
+            Создать класс
+          </BButton>
+        </div>
       </div>
 
       <div
@@ -266,7 +347,6 @@ watch(classes, () => saveClasses(), { deep: true });
                 <router-link
                   :to="`/class/${cls.id}/history`"
                   class="btn btn-outline-primary btn-sm"
-                  :disabled="true"
                 >
                   <i-bi-clock-history /> История
                 </router-link>
@@ -282,7 +362,7 @@ watch(classes, () => saveClasses(), { deep: true });
         centered
         ok-title="Создать"
         cancel-title="Отмена"
-        @ok="addNewClass(newClassName)"
+        @ok="handleCreateClass"
       >
         <div class="py-2">
           <label class="form-label text-muted small fw-bold text-uppercase">Название</label>
@@ -292,10 +372,7 @@ watch(classes, () => saveClasses(), { deep: true });
             size="lg"
             autofocus
             class="fw-bold"
-            @keyup.enter="
-              addNewClass(newClassName);
-              showModal = false;
-            "
+            @keyup.enter="handleCreateClass"
           />
           <div class="form-text mt-2">
             Вы сможете изменить настройки рассадки позже.
