@@ -17,11 +17,11 @@
     "@popperjs/core": "2.11.8",
     "axios": "1.23.0",
     "bootstrap": "5.3.9",
-    "bootstrap-vue-next": "0.45.4",
+    "bootstrap-vue-next": "1.5.1",
     "jspdf": "4.2.1",
     "jspdf-autotable": "5.0.9",
     "papaparse": "5.7.2",
-    "unplugin-icons": "23.0.1",
+    "unplugin-icons": "24.0.1",
     "vue": "3.5.48",
     "vue-router": "5.7.6",
     "vuedraggable": "4.1.0"
